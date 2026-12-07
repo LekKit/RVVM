@@ -91,7 +91,7 @@ void riscv_tlb_flush(rvvm_hart_t* vm)
 void riscv_tlb_flush_page(rvvm_hart_t* vm, rvvm_addr_t addr)
 {
     // TLB entry invalidation is done via off-by-1 VPN
-    const rvvm_addr_t vpn = (addr >> RISCV_PAGE_SHIFT);
+    const rvvm_addr_t vpn = ((vm->rv64 ? addr : (uint32_t)addr) >> RISCV_PAGE_SHIFT);
     rvvm_tlb_entry_t* entry = &vm->tlb[vpn & RVVM_TLB_MASK];
     if (unlikely(entry->r == vpn)) {
         entry->r = vpn - 1;
