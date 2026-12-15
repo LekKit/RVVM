@@ -845,9 +845,9 @@ static rvvm_addr_t rvvm_sys_readlinkat(int dirfd, const char* pathname, char* bu
 
 static void* rvvm_user_thread_wrap(void* arg)
 {
-    rvvm_user_thread_t* thread = arg;
-    rvvm_hart_t* cpu = thread->cpu;
-    bool running = true;
+    rvvm_user_thread_t* thread      = arg;
+    rvvm_hart_t*        cpu         = thread->cpu;
+    bool                running     = true;
     rvvm_addr_t         exit_status = 0;
 
     current_user_hart = cpu;
@@ -1674,6 +1674,7 @@ static int jump_start(void* entry, void* stack_top)
         : "r" (a0), "r" (sp)
         :
     );
+    // Unreachable, sys_exit() handles the exit code
     return 0;
 #elif defined(RVVM_USER_TEST_X86)
     register size_t rax __asm__("rax") = (size_t) entry;
