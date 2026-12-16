@@ -925,7 +925,6 @@ void riscv_csr_mcycle_stop(rvvm_hart_t* vm)
         vm->csr.mcycle_host_start = 0;
         vm->csr.mcycle_running    = false;
     }
-    rvvm_cpu_cyclecounter_deinit();
 }
 
 void riscv_csr_sync_fpu(rvvm_hart_t* vm)

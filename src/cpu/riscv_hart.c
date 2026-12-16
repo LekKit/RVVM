@@ -11,6 +11,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 #include <util/atomics.h>
 #include <util/bit_ops.h>
+#include <util/cpu_cyclecounter.h>
 #include <util/threading.h>
 #include <util/utils.h>
 #include <util/vma_ops.h>
@@ -462,6 +463,7 @@ static void* riscv_hart_run_thread(void* ptr)
         rvvm_restrict_this_thread();
     }
     riscv_hart_run(vm);
+    rvvm_cpu_cyclecounter_deinit();
     return NULL;
 }
 

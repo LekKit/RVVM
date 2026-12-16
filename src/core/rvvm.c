@@ -15,6 +15,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 #include <rvvm/rvvm_blk.h>
 #include <rvvm/rvvm_snapshot.h>
 
+#include <util/cpu_cyclecounter.h>
 #include <util/elf_load.h>
 #include <util/mem_ops.h>
 #include <util/spinlock.h>
@@ -431,6 +432,7 @@ static void* rvvm_eventloop(void* manual)
         }
     }
 #endif
+    rvvm_cpu_cyclecounter_deinit();
     return NULL;
 }
 
