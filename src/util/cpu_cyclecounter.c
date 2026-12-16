@@ -25,6 +25,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 #endif
 
 #if defined(HOST_TARGET_LINUX) && defined(THREAD_LOCAL) && CHECK_INCLUDE(linux/perf_event.h, 1)
+#include <errno.h>
 #include <linux/perf_event.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -32,8 +33,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 #endif
 
 #if defined(RVVM_LINUX_PERF_CYCLECOUNTER)
-static THREAD_LOCAL int  perf_cycle_fd   = -1;
-static THREAD_LOCAL bool perf_cycle_open = false;
+static THREAD_LOCAL int      perf_cycle_fd    = -1;
+static THREAD_LOCAL bool     perf_cycle_open  = false;
+static THREAD_LOCAL bool     perf_cycle_valid = false;
+static THREAD_LOCAL uint64_t perf_cycle_last  = 0;
 
 static void rvvm_cpu_cyclecounter_init(void)
 {
@@ -47,7 +50,10 @@ static void rvvm_cpu_cyclecounter_init(void)
     attr.type                   = PERF_TYPE_HARDWARE;
     attr.size                   = sizeof(attr);
     attr.config                 = PERF_COUNT_HW_CPU_CYCLES;
-    perf_cycle_fd               = syscall(__NR_perf_event_open, &attr, 0, -1, -1, 0);
+    long fd                     = syscall(__NR_perf_event_open, &attr, 0, -1, -1, 0);
+    if (fd >= 0) {
+        perf_cycle_fd = (int)fd;
+    }
 #endif
 }
 #endif
@@ -58,8 +64,17 @@ uint64_t rvvm_cpu_cyclecounter_read(uint64_t fallback_freq)
     rvvm_cpu_cyclecounter_init();
     if (perf_cycle_fd >= 0) {
         uint64_t cycles = 0;
-        if (read(perf_cycle_fd, &cycles, sizeof(cycles)) == (ssize_t)sizeof(cycles)) {
+        ssize_t  result;
+        do {
+            result = read(perf_cycle_fd, &cycles, sizeof(cycles));
+        } while (result < 0 && errno == EINTR);
+        if (result == (ssize_t)sizeof(cycles)) {
+            perf_cycle_last  = cycles;
+            perf_cycle_valid = true;
             return cycles;
+        }
+        if (perf_cycle_valid) {
+            return perf_cycle_last;
         }
         close(perf_cycle_fd);
         perf_cycle_fd = -1;
@@ -104,6 +119,8 @@ void rvvm_cpu_cyclecounter_deinit(void)
         close(perf_cycle_fd);
         perf_cycle_fd = -1;
     }
-    perf_cycle_open = false;
+    perf_cycle_open  = false;
+    perf_cycle_valid = false;
+    perf_cycle_last  = 0;
 #endif
 }
