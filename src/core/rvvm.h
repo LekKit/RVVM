@@ -262,6 +262,8 @@ struct align_cacheline rvvm_hart_t {
         uint32_t vtype;
         uint32_t hartid;
         uint64_t mcycle_offset;
+        uint64_t mcycle_host_start;
+        bool     mcycle_running;
     } csr;
 
 #if defined(USE_JIT)

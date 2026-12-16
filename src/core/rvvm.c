@@ -306,6 +306,8 @@ static void rvvm_reset_machine_state(rvvm_machine_t* machine)
         // Set mcause to 0
         vm->csr.cause[RISCV_PRIV_MACHINE] = 0;
         vm->csr.mcycle_offset             = 0;
+        vm->csr.mcycle_host_start         = 0;
+        vm->csr.mcycle_running            = false;
         // Invalidate reservation
         vm->lrsc = false;
         // Pass hartid in register a0 & hartid CSR
@@ -833,6 +835,7 @@ static void rvvm_snapshot_hart(rvvm_snapshot_t* snap, rvvm_hart_t* vm)
     rvvm_snapshot_field(snap, vm->csr.vcsr);
     rvvm_snapshot_field(snap, vm->csr.vtype);
     rvvm_snapshot_field(snap, vm->csr.hartid);
+    rvvm_snapshot_field(snap, vm->csr.mcycle_offset);
 
     // AIA register files are allocated in pairs for M/S modes
     uint8_t aia = !!vm->aia;
@@ -857,6 +860,8 @@ static void rvvm_snapshot_hart(rvvm_snapshot_t* snap, rvvm_hart_t* vm)
     rvvm_snapshot_field(snap, stimecmp);
     rvvm_snapshot_field(snap, vm->pending_irqs);
     if (!rvvm_snapshot_writing(snap)) {
+        vm->csr.mcycle_host_start = 0;
+        vm->csr.mcycle_running    = false;
         rvtimecmp_set(&vm->mtimecmp, mtimecmp);
         rvtimecmp_set(&vm->stimecmp, stimecmp);
         riscv_tlb_flush(vm);

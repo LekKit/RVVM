@@ -12,6 +12,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 #include "riscv_hart.h"
 #include "riscv_mmu.h"
 
+#include <util/cpu_cyclecounter.h>
+
 PUSH_OPTIMIZATION_SIZE
 
 #if defined(USE_FPU)
@@ -163,16 +165,18 @@ static inline bool riscv_csr_zero_h(rvvm_hart_t* vm, rvvm_uxlen_t* dest)
     return false;
 }
 
-static inline uint64_t riscv_mcycle_time(rvvm_hart_t* vm)
+static inline uint64_t riscv_mcycle_time(void)
 {
-    rvtimer_t* timer = &vm->machine->timer;
-    // Scale the monotonic virtual timebase to the fixed CPU clock advertised in the FDT.
-    return rvtimer_convert_freq(rvtimer_get(timer), rvtimer_freq(timer), RVVM_CPU_FREQ);
+    return rvvm_cpu_cyclecounter_read(RVVM_CPU_FREQ);
 }
 
 static inline uint64_t riscv_mcycle_get(rvvm_hart_t* vm)
 {
-    return riscv_mcycle_time(vm) + vm->csr.mcycle_offset;
+    uint64_t counter = vm->csr.mcycle_offset;
+    if (vm->csr.mcycle_running) {
+        counter += riscv_mcycle_time() - vm->csr.mcycle_host_start;
+    }
+    return counter;
 }
 
 static inline bool riscv_csr_mcycle(rvvm_hart_t* vm, rvvm_uxlen_t* dest, uint8_t op)
@@ -181,7 +185,10 @@ static inline bool riscv_csr_mcycle(rvvm_hart_t* vm, rvvm_uxlen_t* dest, uint8_t
     bool     write   = ((*dest != 0) || (op == CSR_SWAP));
     riscv_csr_helper_l(vm, &counter, dest, UINT64_MAX, op);
     if (write) {
-        vm->csr.mcycle_offset = counter - riscv_mcycle_time(vm);
+        vm->csr.mcycle_offset = counter;
+        if (vm->csr.mcycle_running) {
+            vm->csr.mcycle_host_start = riscv_mcycle_time();
+        }
     }
     return true;
 }
@@ -196,7 +203,10 @@ static inline bool riscv_csr_mcycle_h(rvvm_hart_t* vm, rvvm_uxlen_t* dest, uint8
     bool     write   = ((*dest != 0) || (op == CSR_SWAP));
     riscv_csr_helper_h(vm, &counter, dest, UINT64_MAX, op);
     if (write) {
-        vm->csr.mcycle_offset = counter - riscv_mcycle_time(vm);
+        vm->csr.mcycle_offset = counter;
+        if (vm->csr.mcycle_running) {
+            vm->csr.mcycle_host_start = riscv_mcycle_time();
+        }
     }
     return true;
 }
@@ -880,7 +890,9 @@ bool riscv_csr_op(rvvm_hart_t* vm, uint32_t csr_id, rvvm_uxlen_t* dest, uint8_t 
 
 void riscv_csr_init(rvvm_hart_t* vm)
 {
-    vm->csr.mcycle_offset = 0;
+    vm->csr.mcycle_offset     = 0;
+    vm->csr.mcycle_host_start = 0;
+    vm->csr.mcycle_running    = false;
 
     // Delegate exceptions from M to S
     vm->csr.edeleg[RISCV_PRIV_HYPERVISOR] = 0xFFFFFFFF;
@@ -896,6 +908,24 @@ void riscv_csr_init(rvvm_hart_t* vm)
     } else {
         vm->csr.isa = CSR_MISA_RV32;
     }
+}
+
+void riscv_csr_mcycle_start(rvvm_hart_t* vm)
+{
+    if (!vm->csr.mcycle_running) {
+        vm->csr.mcycle_host_start = riscv_mcycle_time();
+        vm->csr.mcycle_running    = true;
+    }
+}
+
+void riscv_csr_mcycle_stop(rvvm_hart_t* vm)
+{
+    if (vm->csr.mcycle_running) {
+        vm->csr.mcycle_offset     = riscv_mcycle_get(vm);
+        vm->csr.mcycle_host_start = 0;
+        vm->csr.mcycle_running    = false;
+    }
+    rvvm_cpu_cyclecounter_deinit();
 }
 
 void riscv_csr_sync_fpu(rvvm_hart_t* vm)

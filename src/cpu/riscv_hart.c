@@ -415,6 +415,8 @@ static void riscv_handle_irqs(rvvm_hart_t* vm)
 
 void riscv_hart_run(rvvm_hart_t* vm)
 {
+    riscv_csr_mcycle_start(vm);
+
 #if defined(USE_THREAD_EMU)
     rvtimer_t timer = ZERO_INIT;
     rvtimer_init(&timer, 1000000000ULL);
@@ -450,6 +452,7 @@ void riscv_hart_run(rvvm_hart_t* vm)
     } while (true);
 #endif
     riscv_csr_sync_fpu(vm);
+    riscv_csr_mcycle_stop(vm);
 }
 
 static void* riscv_hart_run_thread(void* ptr)

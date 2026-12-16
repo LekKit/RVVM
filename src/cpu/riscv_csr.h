@@ -381,6 +381,8 @@ bool riscv_csr_op(rvvm_hart_t* vm, uint32_t csr_id, rvvm_uxlen_t* dest, uint8_t 
 
 // Initialize CSRs on a new hart
 void riscv_csr_init(rvvm_hart_t* vm);
+void riscv_csr_mcycle_start(rvvm_hart_t* vm);
+void riscv_csr_mcycle_stop(rvvm_hart_t* vm);
 
 // Synchronize hart FPU CSR state with hart thread on thread creation/destruction
 void riscv_csr_sync_fpu(rvvm_hart_t* vm);
