@@ -712,7 +712,7 @@ PUBLIC bool rvvm_set_opt(rvvm_machine_t* machine, uint32_t opt, rvvm_addr_t val)
     return false;
 }
 
-PUBLIC bool rvvm_start_machine(rvvm_machine_t* machine)
+static bool rvvm_start_machine_internal(rvvm_machine_t* machine, bool halted)
 {
     if (machine && !atomic_swap_uint32(&machine->running, true)) {
         scoped_spin_lock (&global_lock) {
@@ -722,8 +722,10 @@ PUBLIC bool rvvm_start_machine(rvvm_machine_t* machine)
             vector_foreach (machine->harts, i) {
                 riscv_hart_prepare(vector_at(machine->harts, i));
             }
-            vector_foreach (machine->harts, i) {
-                riscv_hart_spawn(vector_at(machine->harts, i));
+            if (!halted) {
+                vector_foreach (machine->harts, i) {
+                    riscv_hart_spawn(vector_at(machine->harts, i));
+                }
             }
             // Register the machine as running
             vector_push_back(global_machines, machine);
@@ -732,6 +734,16 @@ PUBLIC bool rvvm_start_machine(rvvm_machine_t* machine)
         return true;
     }
     return false;
+}
+
+PUBLIC bool rvvm_start_machine(rvvm_machine_t* machine)
+{
+    return rvvm_start_machine_internal(machine, false);
+}
+
+PUBLIC bool rvvm_start_machine_halted(rvvm_machine_t* machine)
+{
+    return rvvm_start_machine_internal(machine, true);
 }
 
 PUBLIC bool rvvm_pause_machine(rvvm_machine_t* machine)

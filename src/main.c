@@ -195,6 +195,8 @@ static void rvvm_print_help(void)
         "    -nosound         Disable sound support\n"
         "    -nonet           Disable networking\n"
         "    -serial     ...  Add more serial ports (Via pty/pipe path), or null\n"
+        "    -gdbstub    ...  Listen for GDB connection on address and port, default: :1234\n"
+        "    -S               Start with cores halted until GDB resumes them (requires -gdbstub)\n"
         "    -dtb        ...  Pass custom Device Tree Blob to the machine\n"
         "    -dumpdtb    ...  Dump auto-generated DTB to file\n"
         "    -loadsnap   ...  Resume machine state from a snapshot file\n"
@@ -288,6 +290,11 @@ static int rvvm_cli_main(int argc, char** argv)
         return 0;
     }
 
+    if (rvvm_has_arg("S") && !rvvm_has_arg("gdbstub")) {
+        rvvm_error("-S requires -gdbstub");
+        return -1;
+    }
+
     // Default machine parameters: 1 core, 256M ram, riscv64, 640x480 screen
     size_t mem = rvvm_getarg_size("m");
     if (!mem) {
@@ -336,7 +343,11 @@ static int rvvm_cli_main(int argc, char** argv)
     // usb_xhci_init(rvvm_get_pci_bus(machine));
 
     if (rvvm_has_arg("gdbstub")) {
-        gdbstub_init(machine, rvvm_getarg("gdbstub"));
+        if (!gdbstub_init(machine, rvvm_getarg("gdbstub")) && rvvm_has_arg("S")) {
+            rvvm_error("Starting halted requested, but failed to init gdbstub");
+            rvvm_free_machine(machine);
+            return -1;
+        }
     }
 
     if (!rvvm_has_arg("serial")) {
@@ -411,7 +422,11 @@ static int rvvm_cli_main(int argc, char** argv)
         rvvm_restrict_process();
     }
 
-    rvvm_start_machine(machine);
+    if (rvvm_has_arg("S")) {
+        rvvm_start_machine_halted(machine);
+    } else {
+        rvvm_start_machine(machine);
+    }
 
     // Returns on machine pause
     rvvm_run_eventloop();
