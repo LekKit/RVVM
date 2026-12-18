@@ -122,6 +122,14 @@ RVVM_PUBLIC bool rvvm_set_opt(rvvm_machine_t* machine, uint32_t opt, rvvm_addr_t
 RVVM_PUBLIC bool rvvm_start_machine(rvvm_machine_t* machine);
 
 /**
+ * Powers up or resumes a paused machine, keeping the cores halted
+ * for remote debugging.
+ *
+ * \return Machine start success, false if it was already running
+ */
+RVVM_PUBLIC bool rvvm_start_machine_halted(rvvm_machine_t* machine);
+
+/**
  * Pauses the machine (Stops the vCPUs)
  *
  * \return Machine pause success, false if it wasn't running yet
