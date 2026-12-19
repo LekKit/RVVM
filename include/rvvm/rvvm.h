@@ -115,6 +115,11 @@ RVVM_PUBLIC rvvm_addr_t rvvm_get_opt(rvvm_machine_t* machine, uint32_t opt);
 RVVM_PUBLIC bool rvvm_set_opt(rvvm_machine_t* machine, uint32_t opt, rvvm_addr_t val);
 
 /**
+* Create a GDB target description of the machine
+ */
+RVVM_PUBLIC char *rvvm_tdesc_create(rvvm_machine_t* machine, size_t* len);
+
+/**
  * Powers up or resumes a paused machine, returns immediately
  *
  * \return Machine start success, false if it was already running

@@ -7,6 +7,12 @@ License, v. 2.0. If a copy of the MPL was not distributed with this
 file, You can obtain one at https://mozilla.org/MPL/2.0/.
 */
 
+#include <core/rvvm.h>
+#include <core/rvvm_tdesc.h>
+#include <cpu/riscv_csr.h>
+#ifdef USE_FPU
+#include <util/fpu_lib.h>
+#endif
 #include <util/networking.h>
 #include <util/spinlock.h>
 #include <util/threading.h>
@@ -46,6 +52,8 @@ struct gdb_server {
     rvvm_machine_t*         machine;
     spinlock_t              lock;
     uint8_t                 swbreak_state;
+    char*                   tdesc;
+    size_t                  tdesc_size;
 };
 
 /*
@@ -228,12 +236,154 @@ static void gdb_continue(gdb_server_t* server)
     }
 }
 
+static bool gdb_reg_lookup(rvvm_hart_t* hart, uint64_t regno, uint64_t* value, size_t* bytes)
+{
+    *bytes = hart->machine->rv64 ? 8 : 4;
+    switch (regno) {
+        case TDESC_REGNUM_GPR_FIRST ... TDESC_REGNUM_GPR_LAST:
+            *value = hart->registers[regno - TDESC_REGNUM_GPR_FIRST];
+            return true;
+        case TDESC_REGNUM_PC:
+            *value = hart->registers[RISCV_REG_PC];
+            return true;
+#ifdef USE_FPU
+        case TDESC_REGNUM_FPR_FIRST ... TDESC_REGNUM_FPR_LAST:
+            *bytes = 8;
+            *value = fpu_bit_f64_to_u64(hart->fpu_registers[regno - TDESC_REGNUM_FPR_FIRST]);
+            return true;
+        case TDESC_REGNUM_CSR_FFLAGS:
+            *bytes = 4;
+            *value = hart->csr.fcsr & CSR_FFLAGS_MASK;
+            return true;
+        case TDESC_REGNUM_CSR_FRM:
+            *bytes = 4;
+            *value = (hart->csr.fcsr >> 5) & CSR_FRM_MASK;
+            return true;
+        case TDESC_REGNUM_CSR_FCSR:
+            *bytes = 4;
+            *value = hart->csr.fcsr & CSR_FCSR_MASK;
+            return true;
+#endif
+        case TDESC_REGNUM_CSR_SSCRATCH:
+            *value = hart->csr.scratch[RISCV_PRIV_SUPERVISOR];
+            return true;
+        case TDESC_REGNUM_CSR_SEPC:
+            *value = hart->csr.epc[RISCV_PRIV_SUPERVISOR];
+            return true;
+        case TDESC_REGNUM_CSR_SCAUSE:
+            *value = hart->csr.cause[RISCV_PRIV_SUPERVISOR];
+            return true;
+        case TDESC_REGNUM_CSR_STVAL:
+            *value = hart->csr.tval[RISCV_PRIV_SUPERVISOR];
+            return true;
+        case TDESC_REGNUM_CSR_SSTATUS:
+            *value = hart->csr.status & CSR_SSTATUS_MASK;
+            return true;
+        case TDESC_REGNUM_CSR_STVEC:
+            *value = hart->csr.tvec[RISCV_PRIV_SUPERVISOR];
+            return true;
+        case TDESC_REGNUM_CSR_SCOUNTEREN:
+            *bytes = 4;
+            *value = hart->csr.counteren[RISCV_PRIV_SUPERVISOR];
+            return true;
+        case TDESC_REGNUM_CSR_SATP:
+            if (hart->rv64) {
+                *value = (((uint64_t)hart->mmu_mode) << 60) | (hart->root_page_table >> RISCV_PAGE_SHIFT);
+            } else {
+                *value = (((rvvm_uxlen_t)hart->mmu_mode) << 31) | (hart->root_page_table >> RISCV_PAGE_SHIFT);
+            }
+            return true;
+        case TDESC_REGNUM_CSR_MHARTID:
+            *value = hart->csr.hartid;
+            return true;
+        case TDESC_REGNUM_CSR_MSTATUS:
+            *value = hart->csr.status & CSR_MSTATUS_MASK;
+            return true;
+        case TDESC_REGNUM_CSR_MSTATUSH:
+            if (hart->rv64) {
+                return false;
+            }
+            *bytes = 4;
+            *value = 0;
+            return true;
+        case TDESC_REGNUM_CSR_MEDELEG:
+            *value = hart->csr.edeleg[RISCV_PRIV_MACHINE];
+            return true;
+        case TDESC_REGNUM_CSR_MIDELEG:
+            *value = hart->csr.ideleg[RISCV_PRIV_MACHINE];
+            return true;
+        case TDESC_REGNUM_CSR_MTVEC:
+            *value = hart->csr.tvec[RISCV_PRIV_MACHINE];
+            return true;
+        case TDESC_REGNUM_CSR_MCOUNTEREN:
+            *bytes = 4;
+            *value = hart->csr.counteren[RISCV_PRIV_MACHINE];
+            return true;
+        case TDESC_REGNUM_CSR_MSCRATCH:
+            *value = hart->csr.scratch[RISCV_PRIV_MACHINE];
+            return true;
+        case TDESC_REGNUM_CSR_MEPC:
+            *value = hart->csr.epc[RISCV_PRIV_MACHINE];
+            return true;
+        case TDESC_REGNUM_CSR_MCAUSE:
+            *value = hart->csr.cause[RISCV_PRIV_MACHINE];
+            return true;
+        case TDESC_REGNUM_CSR_MTVAL:
+            *value = hart->csr.tval[RISCV_PRIV_MACHINE];
+            return true;
+        case TDESC_REGNUM_CSR_MENVCFG:
+            *value = hart->csr.envcfg[RISCV_PRIV_MACHINE];
+            return true;
+        case TDESC_REGNUM_CSR_MENVCFGH:
+            if (hart->rv64) {
+                return false;
+            }
+            *bytes = 4;
+            *value = hart->csr.envcfg[RISCV_PRIV_MACHINE] >> 32;
+            return true;
+        case TDESC_REGNUM_CSR_MSECCFG:
+            *value = hart->csr.mseccfg;
+            return true;
+        case TDESC_REGNUM_CSR_MSECCFGH:
+            if (hart->rv64) {
+                return false;
+            }
+            *bytes = 4;
+            *value = hart->csr.mseccfg >> 32;
+            return true;
+        case TDESC_REGNUM_CSR_MCOUNTINHIBIT:
+            *bytes = 4;
+            *value = 0;
+            return true;
+        default: // unmatched registers
+            return false;
+    }
+};
+
+static void gdb_report_reg(gdb_client_t* gdb, uint64_t regno)
+{
+    if (gdb->hart) {
+        char     buffer[17] = {0};
+        uint64_t value      = 0;
+        size_t   bytes      = 0;
+        if (!gdb_reg_lookup(gdb->hart, regno, &value, &bytes)) {
+            gdb_reply_str(gdb, "E01");
+            return;
+        }
+
+        gdb_value_to_hex_le(buffer, value, bytes);
+        gdb_reply_str(gdb, buffer);
+        return;
+    }
+    gdb_reply_str(gdb, "E.Invalid CPU");
+}
+
 static void gdb_report_regs(gdb_client_t* gdb)
 {
     if (gdb->hart) {
         char   buffer[1024] = {0};
         size_t size         = 0;
-        for (size_t x = 0; x < 33; ++x) {
+        for (size_t x = 0; x < 32; ++x) {
             if (gdb->server->machine->rv64) {
                 size += gdb_value_to_hex_le(buffer + size, gdb->hart->registers[x], 8);
             } else {
@@ -251,7 +401,7 @@ static void gdb_write_regs(gdb_client_t* gdb, const char* packet, size_t size)
 {
     if (gdb->hart) {
         size_t cur = 1;
-        for (size_t x = 0; x < 33; ++x) {
+        for (size_t x = 0; x < 32; ++x) {
             if (gdb->server->machine->rv64) {
                 gdb->hart->registers[x]  = gdb_hex_to_value_le(packet + cur, 8);
                 cur                     += 16;
@@ -360,10 +510,72 @@ static void gdb_handle_h(gdb_client_t* gdb, const char* packet, size_t size)
     gdb_reply_str(gdb, "OK");
 }
 
+static void gdb_handle_p(gdb_client_t* gdb, const char* packet, size_t size)
+{
+    size_t   cur      = 1;
+    size_t   num_size = size - cur;
+    uint64_t regno    = str_to_uint_base(packet + cur, &num_size, 16);
+    if (num_size != size - cur) {
+        gdb_reply_nak(gdb);
+        return;
+    }
+    gdb_report_reg(gdb, regno);
+}
+
+static void gdb_handle_qxfer_tdesc(gdb_client_t* gdb, const char* packet, size_t size)
+{
+    static const char read_tdesc[] = "qXfer:features:read:target.xml:";
+    size_t            cur          = sizeof(read_tdesc) - 1;
+    if (size < cur || memcmp(packet, read_tdesc, cur)) {
+        gdb_reply_str(gdb, "");
+        return;
+    }
+
+    size_t   num_size = size - cur;
+    uint64_t offset   = str_to_uint_base(packet + cur, &num_size, 16);
+    if (num_size == 0) {
+        gdb_reply_nak(gdb);
+        return;
+    }
+    cur += num_size;
+    if (packet[cur] != ',') {
+        gdb_reply_nak(gdb);
+        return;
+    }
+    cur             += 1;
+    num_size         = size - cur;
+    uint64_t length  = str_to_uint_base(packet + cur, &num_size, 16);
+    if (num_size == 0) {
+        gdb_reply_nak(gdb);
+        return;
+    }
+    cur += num_size;
+    if (cur < size) {
+        gdb_reply_nak(gdb);
+    }
+
+    if (offset > gdb->server->tdesc_size) {
+        gdb_reply_str(gdb, "E01");
+        return;
+    }
+
+    size_t remaining = gdb->server->tdesc_size - offset;
+    size_t count     = length < remaining ? length : remaining;
+    char   buffer[GDB_MAX_PKTSIZE - 4];
+    if (count > sizeof(buffer) - 2) {
+        count = sizeof(buffer) - 2;
+    }
+    buffer[0] = (count == remaining) ? 'l' : 'm';
+    memcpy(buffer + 1, gdb->server->tdesc + offset, count);
+    buffer[count + 1] = 0;
+    gdb_reply_str(gdb, buffer);
+}
+
 static void gdb_handle_q(gdb_client_t* gdb, const char* packet, size_t size)
 {
-    UNUSED(size);
-    if (rvvm_strfind(packet, "qfThreadInfo")) {
+    if (rvvm_strfind(packet, "qXfer") == packet) {
+        gdb_handle_qxfer_tdesc(gdb, packet, size);
+    } else if (rvvm_strfind(packet, "qfThreadInfo")) {
         rvvm_machine_t* machine  = gdb->server->machine;
         char            str[256] = "m";
         size_t          cur      = rvvm_strlen(str);
@@ -378,6 +590,8 @@ static void gdb_handle_q(gdb_client_t* gdb, const char* packet, size_t size)
         gdb_reply_str(gdb, str);
     } else if (rvvm_strfind(packet, "qsThreadInfo")) {
         gdb_reply_str(gdb, "l");
+    } else if (rvvm_strfind(packet, "qSupported")) {
+        gdb_reply_str(gdb, "PacketSize=1000;qXfer:features:read+");
     } else {
         gdb_reply_str(gdb, "");
     }
@@ -403,6 +617,9 @@ static void gdb_handle_packet(gdb_client_t* gdb, const char* packet, size_t size
             return;
         case 'G': // Write general-purpose registers
             gdb_write_regs(gdb, packet, size);
+            return;
+        case 'p': // Read register
+            gdb_handle_p(gdb, packet, size);
             return;
         case 'T': // Thread status
             gdb_reply_str(gdb, "OK");
@@ -562,6 +779,7 @@ static void gdbstub_free(gdb_server_t* server)
         gdb_close(vector_at(server->clients, i));
     }
     vector_free(server->clients);
+    free(server->tdesc);
 
     // Close server
     net_sock_close(server->listener);
@@ -569,13 +787,15 @@ static void gdbstub_free(gdb_server_t* server)
     free(server);
 }
 
-static gdb_server_t* gdbstub_create(const char* bind)
+static gdb_server_t* gdbstub_create(rvvm_machine_t* machine, const char* bind)
 {
     net_addr_t addr = {
         .port = 1234,
         .ip   = {127, 0, 0, 1},
     };
     gdb_server_t* server = safe_new_obj(gdb_server_t);
+
+    server->tdesc = rvvm_tdesc_create(machine, &server->tdesc_size);
 
     if (bind) {
         net_parse_addr(&addr, bind);
@@ -624,7 +844,7 @@ static const rvvm_mmio_type_t gdbstub_dev_type = {
 
 PUBLIC bool gdbstub_init(rvvm_machine_t* machine, const char* bind)
 {
-    gdb_server_t* server = gdbstub_create(bind);
+    gdb_server_t* server = gdbstub_create(machine, bind);
     if (!server) {
         rvvm_error("Failed to bind GDB stub at %s", bind ? bind : ":1234");
         return false;
