@@ -100,7 +100,7 @@ static void rvjit_flush_icache(const void* addr, size_t size)
     __builtin___clear_cache(start, start + size);
 #elif defined(GNU_EXTS)
     // Use legacy __clear_cache() on old GNU compilers
-    __clear_cache(start, (start + size);
+    __clear_cache(start, start + size);
 #else
 #error No rvjit_flush_icache() support!
 #endif
