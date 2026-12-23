@@ -12,6 +12,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 #include "riscv_hart.h"
 #include "riscv_mmu.h"
 
+#include <util/cpu_cyclecounter.h>
+
 PUSH_OPTIMIZATION_SIZE
 
 #if defined(USE_FPU)
@@ -163,9 +165,58 @@ static inline bool riscv_csr_zero_h(rvvm_hart_t* vm, rvvm_uxlen_t* dest)
     return false;
 }
 
+static inline uint64_t riscv_mcycle_time(void)
+{
+    return rvvm_cpu_cyclecounter_read(RVVM_CPU_FREQ);
+}
+
+static inline uint64_t riscv_mcycle_get(rvvm_hart_t* vm)
+{
+    uint64_t counter = vm->csr.mcycle_offset;
+    if (vm->csr.mcycle_running) {
+        counter += riscv_mcycle_time() - vm->csr.mcycle_host_start;
+    }
+    return counter;
+}
+
+static inline bool riscv_csr_mcycle(rvvm_hart_t* vm, rvvm_uxlen_t* dest, uint8_t op)
+{
+    uint64_t counter = riscv_mcycle_get(vm);
+    bool     write   = ((*dest != 0) || (op == CSR_SWAP));
+    riscv_csr_helper_l(vm, &counter, dest, UINT64_MAX, op);
+    if (write) {
+        vm->csr.mcycle_offset = counter;
+        if (vm->csr.mcycle_running) {
+            vm->csr.mcycle_host_start = riscv_mcycle_time();
+        }
+    }
+    return true;
+}
+
+static inline bool riscv_csr_mcycle_h(rvvm_hart_t* vm, rvvm_uxlen_t* dest, uint8_t op)
+{
+    if (vm->rv64) {
+        return false;
+    }
+
+    uint64_t counter = riscv_mcycle_get(vm);
+    bool     write   = ((*dest != 0) || (op == CSR_SWAP));
+    riscv_csr_helper_h(vm, &counter, dest, UINT64_MAX, op);
+    if (write) {
+        vm->csr.mcycle_offset = counter;
+        if (vm->csr.mcycle_running) {
+            vm->csr.mcycle_host_start = riscv_mcycle_time();
+        }
+    }
+    return true;
+}
+
 static inline bool riscv_csr_counter(rvvm_hart_t* vm, rvvm_uxlen_t* dest, uint32_t counter)
 {
     if (riscv_csr_counter_enabled(vm, counter)) {
+        if (counter == 0 && !vm->userland) {
+            return riscv_csr_const(dest, riscv_mcycle_get(vm));
+        }
         return riscv_csr_const(dest, rvtimer_get(&vm->machine->timer));
     }
     return false;
@@ -174,6 +225,9 @@ static inline bool riscv_csr_counter(rvvm_hart_t* vm, rvvm_uxlen_t* dest, uint32
 static inline bool riscv_csr_counter_h(rvvm_hart_t* vm, rvvm_uxlen_t* dest, uint32_t counter)
 {
     if (!vm->rv64 && riscv_csr_counter_enabled(vm, counter)) {
+        if (counter == 0 && !vm->userland) {
+            return riscv_csr_const(dest, riscv_mcycle_get(vm) >> 32);
+        }
         return riscv_csr_const(dest, rvtimer_get(&vm->machine->timer) >> 32);
     }
     return false;
@@ -732,6 +786,7 @@ static forceinline bool riscv_csr_op_internal(rvvm_hart_t* vm, uint32_t csr_id, 
 
         // Machine Counters/Timers
         case CSR_MCYCLE:
+            return riscv_csr_mcycle(vm, dest, op);
         case CSR_MINSTRET:
         case 0xB03: // mhpmcounter3
         case 0xB04: // mhpmcounter4
@@ -764,6 +819,7 @@ static forceinline bool riscv_csr_op_internal(rvvm_hart_t* vm, uint32_t csr_id, 
         case 0xB1F: // mhpmcounter31
             return riscv_csr_zero(dest);
         case CSR_MCYCLEH:
+            return riscv_csr_mcycle_h(vm, dest, op);
         case CSR_MINSTRETH:
         case 0xB83: // mhpmcounter3h
         case 0xB84: // mhpmcounter4h
@@ -834,6 +890,10 @@ bool riscv_csr_op(rvvm_hart_t* vm, uint32_t csr_id, rvvm_uxlen_t* dest, uint8_t 
 
 void riscv_csr_init(rvvm_hart_t* vm)
 {
+    vm->csr.mcycle_offset     = 0;
+    vm->csr.mcycle_host_start = 0;
+    vm->csr.mcycle_running    = false;
+
     // Delegate exceptions from M to S
     vm->csr.edeleg[RISCV_PRIV_HYPERVISOR] = 0xFFFFFFFF;
     vm->csr.ideleg[RISCV_PRIV_HYPERVISOR] = 0xFFFFFFFF;
@@ -847,6 +907,23 @@ void riscv_csr_init(rvvm_hart_t* vm)
 #endif
     } else {
         vm->csr.isa = CSR_MISA_RV32;
+    }
+}
+
+void riscv_csr_mcycle_start(rvvm_hart_t* vm)
+{
+    if (!vm->csr.mcycle_running) {
+        vm->csr.mcycle_host_start = riscv_mcycle_time();
+        vm->csr.mcycle_running    = true;
+    }
+}
+
+void riscv_csr_mcycle_stop(rvvm_hart_t* vm)
+{
+    if (vm->csr.mcycle_running) {
+        vm->csr.mcycle_offset     = riscv_mcycle_get(vm);
+        vm->csr.mcycle_host_start = 0;
+        vm->csr.mcycle_running    = false;
     }
 }
 
