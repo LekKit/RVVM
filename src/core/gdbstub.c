@@ -352,10 +352,15 @@ static void gdb_select_thread(gdb_client_t* gdb, size_t thread_id)
 
 static void gdb_handle_h(gdb_client_t* gdb, const char* packet, size_t size)
 {
+    rvvm_machine_t* machine = gdb->server->machine;
     if (packet[1] == 'g') {
         size_t strsize   = size - 2;
         size_t thread_id = str_to_int_base(packet + 2, &strsize, 16);
-        gdb_select_thread(gdb, thread_id);
+        if (thread_id > vector_size(machine->harts)) {
+            gdb_reply_str(gdb, "E01");
+            return;
+        }
+        gdb_select_thread(gdb, thread_id ? thread_id - 1 : 0);
     }
     gdb_reply_str(gdb, "OK");
 }
@@ -369,7 +374,7 @@ static void gdb_handle_q(gdb_client_t* gdb, const char* packet, size_t size)
         size_t          cur      = rvvm_strlen(str);
         vector_foreach (machine->harts, i) {
             char id[16] = {0};
-            int_to_str_dec(id, sizeof(id), i);
+            uint_to_str_base(id, sizeof(id), i + 1, 16);
             cur += rvvm_strlcpy(str + cur, id, sizeof(str) - cur);
             if (i < vector_size(machine->harts) - 1) {
                 cur += rvvm_strlcpy(str + cur, ",", sizeof(str) - cur);
