@@ -179,10 +179,10 @@ static inline bool riscv_csr_counter_h(rvvm_hart_t* vm, rvvm_uxlen_t* dest, uint
     return false;
 }
 
-static inline bool riscv_csr_seed(rvvm_hart_t* vm, rvvm_uxlen_t* dest, uint8_t op)
+static inline bool riscv_csr_seed(rvvm_hart_t* vm, rvvm_uxlen_t* dest, bool is_write)
 {
-    // Zkr: SEED must be accessed via CSR read-write instruction form
-    if (op != CSR_SWAP) {
+    // Zkr: Read-only access to SEED is illegal, the written value is ignored
+    if (!is_write) {
         return false;
     }
 
@@ -581,7 +581,7 @@ static forceinline bool riscv_csr_op_internal(rvvm_hart_t* vm, uint32_t csr_id, 
 
         // Unprivileged Entropy Source CSR
         case CSR_SEED:
-            return riscv_csr_seed(vm, dest, op);
+            return riscv_csr_seed(vm, dest, is_write);
 
         // User Counters / Timers
         case CSR_CYCLE:
